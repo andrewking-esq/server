@@ -53,4 +53,26 @@ class JailTest extends \Test\Files\Storage\Storage {
 		$this->instance->file_put_contents('bar', 'asd');
 		$this->assertEquals('asd', $this->sourceStorage->file_get_contents('foo/bar'));
 	}
+
+	public function testCopyFromStoragePreservesMtime(): void {
+		$past = 946684800;
+		$source = new Temporary([]);
+		$source->mkdir('folder');
+		$source->mkdir('folder/nested');
+		$source->file_put_contents('folder/nested/file.txt', 'nested');
+		$source->file_put_contents('plain.txt', 'plain');
+		$source->touch('folder/nested/file.txt', $past);
+		$source->touch('folder/nested', $past + 1);
+		$source->touch('folder', $past + 2);
+		$source->touch('plain.txt', $past + 3);
+
+		$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'plain.txt', true));
+		$this->assertTrue($this->instance->copyFromStorage($source, 'folder', 'folder', true));
+
+		$this->assertSame($past + 3, $this->sourceStorage->filemtime('foo/plain.txt'));
+		$this->assertSame($past, $this->sourceStorage->filemtime('foo/folder/nested/file.txt'));
+		$this->assertSame($past + 1, $this->sourceStorage->filemtime('foo/folder/nested'));
+		$this->assertSame($past + 2, $this->sourceStorage->filemtime('foo/folder'));
+		$source->cleanUp();
+	}
 }

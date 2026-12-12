@@ -278,12 +278,12 @@ class Encoding extends Wrapper {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
 		if ($sourceStorage === $this) {
 			return $this->copy($sourceInternalPath, $this->findPathToUse($targetInternalPath));
 		}
 
-		$result = $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $this->findPathToUse($targetInternalPath));
+		$result = $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $this->findPathToUse($targetInternalPath), $preserveMtime);
 		if ($result) {
 			unset($this->namesCache[$targetInternalPath]);
 		}

@@ -697,7 +697,7 @@ class Encryption extends Wrapper {
 			// fopen($sourceInternalPath) and by-pass the encryption in order to
 			// create a 1:1 copy of the file
 			$this->arrayCache->set('encryption_copy_version_' . $sourceInternalPath, true);
-			$result = $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+			$result = $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 			$this->arrayCache->remove('encryption_copy_version_' . $sourceInternalPath);
 			if ($result) {
 				$info = $this->getCache('', $sourceStorage)->get($sourceInternalPath);
@@ -709,6 +709,9 @@ class Encryption extends Wrapper {
 					);
 				}
 				$this->updateEncryptedVersion($sourceStorage, $sourceInternalPath, $targetInternalPath, $isRename, true);
+				if ($preserveMtime) {
+					$this->restoreMtime($sourceStorage, $sourceInternalPath, $targetInternalPath);
+				}
 			}
 			return $result;
 		}
@@ -736,6 +739,12 @@ class Encryption extends Wrapper {
 					if (!Filesystem::isIgnoredDir($file)) {
 						$result = $this->copyFromStorage($sourceStorage, $sourceInternalPath . '/' . $file, $targetInternalPath . '/' . $file, $preserveMtime, $isRename);
 					}
+				}
+			}
+			if ($result && $preserveMtime) {
+				$mtime = $sourceStorage->filemtime($sourceInternalPath);
+				if (is_int($mtime)) {
+					$this->touch($targetInternalPath, $mtime);
 				}
 			}
 		} else {
@@ -773,6 +782,31 @@ class Encryption extends Wrapper {
 			}
 		}
 		return $result;
+	}
+
+	/**
+	 * Apply the source mtime to the copied target, including nested files and folders.
+	 * Directory mtimes are applied after their children, because creating a child updates the parent.
+	 */
+	private function restoreMtime(Storage\IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): void {
+		if ($sourceStorage->is_dir($sourceInternalPath)) {
+			$dh = $sourceStorage->opendir($sourceInternalPath);
+			if (is_resource($dh)) {
+				try {
+					while (($file = readdir($dh)) !== false) {
+						if (!Filesystem::isIgnoredDir($file)) {
+							$this->restoreMtime($sourceStorage, $sourceInternalPath . '/' . $file, $targetInternalPath . '/' . $file);
+						}
+					}
+				} finally {
+					closedir($dh);
+				}
+			}
+		}
+		$mtime = $sourceStorage->filemtime($sourceInternalPath);
+		if (is_int($mtime)) {
+			$this->touch($targetInternalPath, $mtime);
+		}
 	}
 
 	#[\Override]

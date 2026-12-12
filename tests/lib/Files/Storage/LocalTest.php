@@ -25,6 +25,8 @@ use OCP\Server;
  */
 #[\PHPUnit\Framework\Attributes\Group('DB')]
 class LocalTest extends Storage {
+	private const int PAST_MTIME = 946684800;
+
 	/**
 	 * @var string tmpDir
 	 */
@@ -379,5 +381,86 @@ class LocalTest extends Storage {
 		$this->assertIsResource($handle, 'fopen() has to recover from the stale realpath cache entry');
 		$this->assertSame('abc', stream_get_contents($handle));
 		fclose($handle);
+	}
+
+	public function testCopyFromStoragePreservesMtimeOnlyWhenRequested(): void {
+		$source = new Local(['datadir' => Server::get(ITempManager::class)->getTemporaryFolder()]);
+		$targetDir = Server::get(ITempManager::class)->getTemporaryFolder();
+		$target = new Local(['datadir' => $targetDir]);
+		$this->writeAgedTree($source);
+
+		try {
+			$this->assertTrue($target->copyFromStorage($source, 'plain.txt', 'copied.txt', false));
+			$this->assertNotSame(self::PAST_MTIME + 3, $target->filemtime('copied.txt'));
+
+			$this->assertTrue($target->copyFromStorage($source, 'plain.txt', 'plain.txt', true));
+			$this->assertTrue($target->copyFromStorage($source, 'folder', 'folder', true));
+			$this->assertAgedMtimes($target);
+		} finally {
+			Files::rmdirr($source->getSourcePath(''));
+			Files::rmdirr($targetDir);
+		}
+	}
+
+	public function testMoveFromNonLocalStoragePreservesMtime(): void {
+		$source = new class extends \OC\Files\Storage\Temporary {
+			#[\Override]
+			public function instanceOfStorage(string $class): bool {
+				if (ltrim($class, '\\') === Local::class) {
+					return false;
+				}
+				return parent::instanceOfStorage($class);
+			}
+		};
+		$this->writeAgedTree($source);
+
+		$this->assertTrue($this->instance->moveFromStorage($source, 'plain.txt', 'plain.txt'));
+		$this->assertTrue($this->instance->moveFromStorage($source, 'folder', 'folder'));
+		$this->assertAgedMtimes($this->instance);
+		$this->assertFalse($source->file_exists('plain.txt'));
+		$this->assertFalse($source->file_exists('folder'));
+	}
+
+	public function testCrossFilesystemMovePreservesMtime(): void {
+		$sourceDir = '/dev/shm/nc-mtime-src-' . uniqid('', true);
+		$targetDir = sys_get_temp_dir() . '/nc-mtime-dst-' . uniqid('', true);
+		mkdir($sourceDir);
+		mkdir($targetDir);
+		$this->assertNotEquals(stat($sourceDir)['dev'], stat($targetDir)['dev'], 'cross-filesystem rename fallback is only reached on two devices');
+
+		$source = new Local(['datadir' => $sourceDir]);
+		$target = new Local(['datadir' => $targetDir]);
+		$this->writeAgedTree($source);
+
+		try {
+			$this->assertTrue($target->moveFromStorage($source, 'plain.txt', 'plain.txt'));
+			$this->assertTrue($target->moveFromStorage($source, 'folder', 'folder'));
+			$this->assertAgedMtimes($target);
+			$this->assertSame('plain', $target->file_get_contents('plain.txt'));
+			$this->assertSame('nested', $target->file_get_contents('folder/nested/file.txt'));
+			$this->assertFalse($source->file_exists('plain.txt'));
+			$this->assertFalse($source->file_exists('folder'));
+		} finally {
+			Files::rmdirr($sourceDir);
+			Files::rmdirr($targetDir);
+		}
+	}
+
+	private function writeAgedTree(Local $storage): void {
+		$storage->mkdir('folder');
+		$storage->mkdir('folder/nested');
+		$storage->file_put_contents('folder/nested/file.txt', 'nested');
+		$storage->file_put_contents('plain.txt', 'plain');
+		$storage->touch('folder/nested/file.txt', self::PAST_MTIME);
+		$storage->touch('folder/nested', self::PAST_MTIME + 1);
+		$storage->touch('folder', self::PAST_MTIME + 2);
+		$storage->touch('plain.txt', self::PAST_MTIME + 3);
+	}
+
+	private function assertAgedMtimes(Local $storage): void {
+		$this->assertSame(self::PAST_MTIME, $storage->filemtime('folder/nested/file.txt'));
+		$this->assertSame(self::PAST_MTIME + 1, $storage->filemtime('folder/nested'));
+		$this->assertSame(self::PAST_MTIME + 2, $storage->filemtime('folder'));
+		$this->assertSame(self::PAST_MTIME + 3, $storage->filemtime('plain.txt'));
 	}
 }

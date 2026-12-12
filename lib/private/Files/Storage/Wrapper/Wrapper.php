@@ -334,12 +334,28 @@ class Wrapper implements Storage, ILockingStorage, IWriteStreamStorage {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
 		if ($sourceStorage === $this) {
 			return $this->copy($sourceInternalPath, $targetInternalPath);
 		}
 
-		return $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+		return $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
+	}
+
+	/**
+	 * Forward copyFromStorage, including mtime preservation when the target accepts it.
+	 *
+	 * preserveMtime is not part of {@see IStorage}. Passing it to an implementation
+	 * that does not declare the parameter is an ArgumentCountError, so it is only
+	 * forwarded when the method can take it.
+	 */
+	protected function forwardCopyFromStorage(IStorage $storage, IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime): bool {
+		$arguments = [$sourceStorage, $sourceInternalPath, $targetInternalPath];
+		if ($preserveMtime && (new \ReflectionMethod($storage, 'copyFromStorage'))->getNumberOfParameters() >= 4) {
+			$arguments[] = true;
+		}
+
+		return (bool)call_user_func_array([$storage, 'copyFromStorage'], $arguments);
 	}
 
 	#[\Override]

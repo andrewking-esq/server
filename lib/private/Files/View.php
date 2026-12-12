@@ -985,7 +985,12 @@ class View {
 							$result = false;
 						}
 					} else {
-						$result = $storage2->copyFromStorage($storage1, $internalPath1, $internalPath2);
+						// preserveMtime is not part of IStorage. Only pass it to implementations that declare it.
+						if ($preserveMtime && (new \ReflectionMethod($storage2, 'copyFromStorage'))->getNumberOfParameters() >= 4) {
+							$result = $storage2->copyFromStorage($storage1, $internalPath1, $internalPath2, true);
+						} else {
+							$result = $storage2->copyFromStorage($storage1, $internalPath1, $internalPath2);
+						}
 					}
 
 					if ($result) {

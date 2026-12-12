@@ -27,6 +27,8 @@ use PHPUnit\Framework\MockObject\MockObject;
 #[\PHPUnit\Framework\Attributes\Group('DB')]
 class CommonTest extends Storage {
 
+	private const int PAST_MTIME = 946684800;
+
 	private string $tmpDir;
 	private IFilenameValidator&MockObject $filenameValidator;
 
@@ -246,5 +248,58 @@ class CommonTest extends Storage {
 
 		$this->assertFalse($instance->copy('source.txt', 'target.txt'));
 		$this->assertFalse(is_resource($sourceStream));
+	}
+
+	public function testMoveFromStoragePreservesMtimeOfFileAndNestedFiles(): void {
+		$sourceDir = Server::get(ITempManager::class)->getTemporaryFolder();
+		$source = $this->storageWithAgedTree($sourceDir);
+
+		try {
+			$this->assertTrue($this->instance->moveFromStorage($source, 'plain.txt', 'plain.txt'));
+			$this->assertTrue($this->instance->moveFromStorage($source, 'folder', 'folder'));
+			$this->assertAgedMtimes($this->instance);
+			$this->assertFalse($source->file_exists('plain.txt'));
+			$this->assertFalse($source->file_exists('folder'));
+		} finally {
+			Files::rmdirr($sourceDir);
+		}
+	}
+
+	public function testCopyFromStoragePreservesMtimeOnlyWhenRequested(): void {
+		$sourceDir = Server::get(ITempManager::class)->getTemporaryFolder();
+		$source = $this->storageWithAgedTree($sourceDir);
+
+		try {
+			$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'copied.txt', false));
+			$this->assertNotSame(self::PAST_MTIME + 3, $this->instance->filemtime('copied.txt'));
+
+			$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'plain.txt', true));
+			$this->assertTrue($this->instance->copyFromStorage($source, 'folder', 'folder', true));
+			$this->assertAgedMtimes($this->instance);
+			$this->assertTrue($source->file_exists('plain.txt'));
+		} finally {
+			Files::rmdirr($sourceDir);
+		}
+	}
+
+	private function storageWithAgedTree(string $directory): \OC\Files\Storage\CommonTest {
+		$storage = new \OC\Files\Storage\CommonTest(['datadir' => $directory]);
+		$storage->mkdir('folder');
+		$storage->mkdir('folder/nested');
+		$storage->file_put_contents('folder/nested/file.txt', 'nested');
+		$storage->file_put_contents('plain.txt', 'plain');
+		$storage->touch('folder/nested/file.txt', self::PAST_MTIME);
+		$storage->touch('folder/nested', self::PAST_MTIME + 1);
+		$storage->touch('folder', self::PAST_MTIME + 2);
+		$storage->touch('plain.txt', self::PAST_MTIME + 3);
+		return $storage;
+	}
+
+	private function assertAgedMtimes(\OC\Files\Storage\Common $storage, string $prefix = ''): void {
+		$prefix = $prefix === '' ? '' : rtrim($prefix, '/') . '/';
+		$this->assertSame(self::PAST_MTIME, $storage->filemtime($prefix . 'folder/nested/file.txt'));
+		$this->assertSame(self::PAST_MTIME + 1, $storage->filemtime($prefix . 'folder/nested'));
+		$this->assertSame(self::PAST_MTIME + 2, $storage->filemtime($prefix . 'folder'));
+		$this->assertSame(self::PAST_MTIME + 3, $storage->filemtime($prefix . 'plain.txt'));
 	}
 }

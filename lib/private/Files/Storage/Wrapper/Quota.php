@@ -200,9 +200,9 @@ class Quota extends Wrapper {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
 		if (!$this->hasQuota()) {
-			return $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+			return $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 		}
 
 		$size = $this->getSize($sourceInternalPath, $sourceStorage);
@@ -212,7 +212,7 @@ class Quota extends Wrapper {
 
 		$free = $this->free_space($targetInternalPath);
 		if ($free < 0 || $size <= $free) {
-			return $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+			return $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 		} else {
 			return false;
 		}

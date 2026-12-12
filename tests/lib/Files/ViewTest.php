@@ -3000,6 +3000,75 @@ class ViewTest extends \Test\TestCase {
 		$this->assertEquals('foo.txt', $folderData[2]['name']);
 	}
 
+	public function testCrossStorageMovePreservesMtime(): void {
+		$sourceDir = '/dev/shm/nc-view-mtime-src-' . uniqid('', true);
+		$targetDir = sys_get_temp_dir() . '/nc-view-mtime-dst-' . uniqid('', true);
+		mkdir($sourceDir);
+		mkdir($targetDir);
+		$this->assertNotEquals(stat($sourceDir)['dev'], stat($targetDir)['dev']);
+
+		$source = new \OC\Files\Storage\Local(['datadir' => $sourceDir]);
+		$target = new \OC\Files\Storage\Local(['datadir' => $targetDir]);
+		$this->storages[] = $source;
+		$this->storages[] = $target;
+		$past = 946684800;
+		$source->file_put_contents('plain.txt', 'plain');
+		$source->mkdir('folder');
+		$source->mkdir('folder/nested');
+		$source->file_put_contents('folder/nested/file.txt', 'nested');
+		$source->touch('plain.txt', $past);
+		$source->touch('folder/nested/file.txt', $past + 1);
+		$source->touch('folder/nested', $past + 2);
+		$source->touch('folder', $past + 3);
+
+		Filesystem::mount($source, [], self::$user . '/files/srcmount');
+		Filesystem::mount($target, [], self::$user . '/files/dstmount');
+		$view = new View('/' . self::$user . '/files/');
+
+		try {
+			$this->assertTrue($view->rename('srcmount/plain.txt', 'dstmount/plain.txt'));
+			$this->assertTrue($view->rename('srcmount/folder', 'dstmount/folder'));
+			$this->assertSame($past, $target->filemtime('plain.txt'));
+			$this->assertSame($past + 1, $target->filemtime('folder/nested/file.txt'));
+			$this->assertSame($past + 2, $target->filemtime('folder/nested'));
+			$this->assertSame($past + 3, $target->filemtime('folder'));
+			$this->assertSame('nested', $target->file_get_contents('folder/nested/file.txt'));
+		} finally {
+			\OCP\Files::rmdirr($sourceDir);
+			\OCP\Files::rmdirr($targetDir);
+		}
+	}
+
+	public function testCrossStorageCopyHonorsPreserveMtime(): void {
+		$source = new Temporary([]);
+		$target = new Temporary([]);
+		$this->storages[] = $source;
+		$this->storages[] = $target;
+		$past = 946684800;
+		$source->file_put_contents('plain.txt', 'plain');
+		$source->mkdir('folder');
+		$source->file_put_contents('folder/file.txt', 'nested');
+		$source->touch('plain.txt', $past);
+		$source->touch('folder/file.txt', $past + 1);
+		$source->touch('folder', $past + 2);
+
+		Filesystem::mount($source, [], self::$user . '/files/copysrc');
+		Filesystem::mount($target, [], self::$user . '/files/copydst');
+		$view = new View('/' . self::$user . '/files/');
+
+		$this->assertTrue($view->copy('copysrc/plain.txt', 'copydst/fresh.txt', false));
+		$this->assertNotSame($past, $target->filemtime('fresh.txt'));
+
+		$this->assertTrue($view->copy('copysrc/plain.txt', 'copydst/plain.txt', true));
+		$this->assertTrue($view->copy('copysrc/folder', 'copydst/folder', true));
+		$this->assertSame($past, $target->filemtime('plain.txt'));
+		$this->assertSame($past + 1, $target->filemtime('folder/file.txt'));
+		$this->assertSame($past + 2, $target->filemtime('folder'));
+
+		$source->cleanUp();
+		$target->cleanUp();
+	}
+
 	public function testCopyPreservesContent() {
 		$viewUser1 = new View('/' . 'userId' . '/files');
 		$viewUser1->mkdir('');

@@ -133,21 +133,33 @@ class KnownMtime extends Wrapper {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
-		$result = parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
+		$result = parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 		if ($result) {
-			$this->knowMtimes->set($targetInternalPath, $this->clock->now()->getTimestamp());
+			$this->rememberMtime($sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 		}
 		return $result;
 	}
 
 	#[\Override]
 	public function moveFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+		// Read before the move deletes the source. Recording "now" would hide a preserved
+		// older mtime, because this wrapper only ever raises the mtime it reports.
+		$mtime = $sourceStorage->filemtime($sourceInternalPath);
 		$result = parent::moveFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
 		if ($result) {
-			$this->knowMtimes->set($targetInternalPath, $this->clock->now()->getTimestamp());
+			$this->knowMtimes->set($targetInternalPath, is_int($mtime) ? $mtime : $this->clock->now()->getTimestamp());
 		}
 		return $result;
+	}
+
+	private function rememberMtime(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime): void {
+		if ($preserveMtime) {
+			$mtime = $sourceStorage->filemtime($sourceInternalPath);
+			$this->knowMtimes->set($targetInternalPath, is_int($mtime) ? $mtime : $this->clock->now()->getTimestamp());
+			return;
+		}
+		$this->knowMtimes->set($targetInternalPath, $this->clock->now()->getTimestamp());
 	}
 
 	#[\Override]

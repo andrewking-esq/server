@@ -271,11 +271,11 @@ class Jail extends Wrapper {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
 		if ($sourceStorage === $this) {
 			return $this->copy($sourceInternalPath, $targetInternalPath);
 		}
-		return $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $this->getUnjailedPath($targetInternalPath));
+		return $this->forwardCopyFromStorage($this->getWrapperStorage(), $sourceStorage, $sourceInternalPath, $this->getUnjailedPath($targetInternalPath), $preserveMtime);
 	}
 
 	#[\Override]

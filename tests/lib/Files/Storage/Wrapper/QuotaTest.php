@@ -56,6 +56,27 @@ class QuotaTest extends \Test\Files\Storage\Storage {
 		return new Quota(['storage' => $storage, 'quota' => $limit]);
 	}
 
+	public function testCopyFromStoragePreservesMtime(): void {
+		$past = 946684800;
+		$source = new Local(['datadir' => Server::get(ITempManager::class)->getTemporaryFolder()]);
+		$source->file_put_contents('plain.txt', 'plain');
+		$source->mkdir('folder');
+		$source->file_put_contents('folder/file.txt', 'nested');
+		$source->touch('plain.txt', $past);
+		$source->touch('folder/file.txt', $past + 1);
+		$source->touch('folder', $past + 2);
+
+		try {
+			$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'plain.txt', true));
+			$this->assertTrue($this->instance->copyFromStorage($source, 'folder', 'folder', true));
+			$this->assertSame($past, $this->instance->filemtime('plain.txt'));
+			$this->assertSame($past + 1, $this->instance->filemtime('folder/file.txt'));
+			$this->assertSame($past + 2, $this->instance->filemtime('folder'));
+		} finally {
+			Files::rmdirr($source->getSourcePath(''));
+		}
+	}
+
 	public function testFilePutContentsNotEnoughSpace(): void {
 		$instance = $this->getLimitedStorage(3);
 		$this->assertFalse($instance->file_put_contents('files/foo', 'foobar'));

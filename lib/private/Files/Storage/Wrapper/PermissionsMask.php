@@ -126,11 +126,11 @@ class PermissionsMask extends Wrapper {
 	}
 
 	#[\Override]
-	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath): bool {
+	public function copyFromStorage(IStorage $sourceStorage, string $sourceInternalPath, string $targetInternalPath, bool $preserveMtime = false): bool {
 		if ($sourceStorage !== $this && !$this->canWrite($targetInternalPath)) {
 			return false;
 		}
-		return parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+		return parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
 	}
 
 	#[\Override]

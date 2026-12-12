@@ -18,6 +18,8 @@ use Test\Files\Storage\Storage;
 
 #[\PHPUnit\Framework\Attributes\Group('DB')]
 class ObjectStoreStorageTest extends Storage {
+	private const int PAST_MTIME = 946684800;
+
 	/** @var ObjectStoreStorageOverwrite */
 	protected $instance;
 
@@ -251,6 +253,50 @@ class ObjectStoreStorageTest extends Storage {
 		$this->assertFalse($jailB->moveFromStorage($jailA, '1.txt', '1.txt'));
 		$this->assertEquals('1', $this->instance->file_get_contents('a/1.txt'));
 		$this->assertFalse($this->instance->file_exists('b/1.txt'));
+	}
+
+	public function testCopyFromStoragePreservesMtimeOnlyWhenRequested(): void {
+		$source = new Temporary();
+		$this->writeAgedTree($source);
+
+		$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'copied.txt', false));
+		$this->assertNotSame(self::PAST_MTIME + 3, $this->instance->filemtime('copied.txt'));
+
+		$this->assertTrue($this->instance->copyFromStorage($source, 'plain.txt', 'plain.txt', true));
+		$this->assertTrue($this->instance->copyFromStorage($source, 'folder', 'folder', true));
+		$this->assertAgedMtimes($this->instance);
+		$source->cleanUp();
+	}
+
+	public function testMoveFromStoragePreservesMtime(): void {
+		$source = new Temporary();
+		$this->writeAgedTree($source);
+		$source->getScanner()->scan('');
+
+		$this->assertTrue($this->instance->moveFromStorage($source, 'plain.txt', 'plain.txt'));
+		$this->assertTrue($this->instance->moveFromStorage($source, 'folder', 'folder'));
+		$this->assertAgedMtimes($this->instance);
+		$this->assertFalse($source->file_exists('plain.txt'));
+		$this->assertFalse($source->file_exists('folder'));
+		$source->cleanUp();
+	}
+
+	private function writeAgedTree(Temporary $storage): void {
+		$storage->mkdir('folder');
+		$storage->mkdir('folder/nested');
+		$storage->file_put_contents('folder/nested/file.txt', 'nested');
+		$storage->file_put_contents('plain.txt', 'plain');
+		$storage->touch('folder/nested/file.txt', self::PAST_MTIME);
+		$storage->touch('folder/nested', self::PAST_MTIME + 1);
+		$storage->touch('folder', self::PAST_MTIME + 2);
+		$storage->touch('plain.txt', self::PAST_MTIME + 3);
+	}
+
+	private function assertAgedMtimes(\OC\Files\Storage\Common $storage): void {
+		$this->assertSame(self::PAST_MTIME, $storage->filemtime('folder/nested/file.txt'));
+		$this->assertSame(self::PAST_MTIME + 1, $storage->filemtime('folder/nested'));
+		$this->assertSame(self::PAST_MTIME + 2, $storage->filemtime('folder'));
+		$this->assertSame(self::PAST_MTIME + 3, $storage->filemtime('plain.txt'));
 	}
 
 	public function testCopyGrantsPermissions(): void {

@@ -34,6 +34,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Log\LoggerInterface;
 use Test\Files\Storage\Storage;
 
+#[\PHPUnit\Framework\Attributes\Group('DB')]
 class EncryptionTest extends Storage {
 	/**
 	 * block size will always be 8192 for a PHP stream
@@ -1456,6 +1457,29 @@ class EncryptionTest extends Storage {
 		$result = $this->invokePrivate($wrapper, 'shouldEncrypt', [$path]);
 
 		$this->assertSame($expected, $result);
+	}
+
+	public function testMoveFromStoragePreservesNestedMtime(): void {
+		$past = 946684800;
+		$source = new Temporary([]);
+		$source->file_put_contents('plain.txt', 'plain');
+		$source->mkdir('folder');
+		$source->mkdir('folder/nested');
+		$source->file_put_contents('folder/nested/file.txt', 'nested');
+		$source->touch('plain.txt', $past);
+		$source->touch('folder/nested/file.txt', $past + 1);
+		$source->touch('folder/nested', $past + 2);
+		$source->touch('folder', $past + 3);
+
+		$this->assertTrue($this->instance->moveFromStorage($source, 'plain.txt', 'plain.txt'));
+		$this->assertTrue($this->instance->moveFromStorage($source, 'folder', 'folder'));
+
+		$this->assertSame($past, $this->instance->filemtime('plain.txt'));
+		$this->assertSame($past + 1, $this->instance->filemtime('folder/nested/file.txt'));
+		$this->assertSame($past + 2, $this->instance->filemtime('folder/nested'));
+		$this->assertSame($past + 3, $this->instance->filemtime('folder'));
+		$this->assertSame('nested', $this->instance->file_get_contents('folder/nested/file.txt'));
+		$source->cleanUp();
 	}
 
 	public static function dataTestShouldEncrypt(): array {

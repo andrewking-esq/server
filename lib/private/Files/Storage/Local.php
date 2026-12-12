@@ -411,14 +411,25 @@ class Local extends Common {
 			$this->checkTreeForForbiddenItems($absoluteSource);
 		}
 
-		if (@rename($absoluteSource, $absoluteTarget)) {
-			if ($this->caseInsensitive) {
-				if (mb_strtolower($target) === mb_strtolower($source) && !$this->file_exists($target)) {
-					return false;
+		// PHP's rename() copies a file across devices and reports success, but the copy gets a new
+		// mtime. A directory rename fails with EXDEV. Do the copy ourselves in both cases so the
+		// modification time can be put back.
+		$sourceStat = @stat($absoluteSource);
+		$targetParentStat = @stat(dirname($absoluteTarget));
+		$crossDevice = is_array($sourceStat)
+			&& is_array($targetParentStat)
+			&& isset($sourceStat['dev'], $targetParentStat['dev'])
+			&& $sourceStat['dev'] !== $targetParentStat['dev'];
+
+		if (!$crossDevice) {
+			if (@rename($absoluteSource, $absoluteTarget)) {
+				if ($this->caseInsensitive) {
+					if (mb_strtolower($target) === mb_strtolower($source) && !$this->file_exists($target)) {
+						return false;
+					}
 				}
+				return true;
 			}
-			return true;
-		} else {
 			$logger->error('failed to rename ' . $absoluteSource . ' to ' . $absoluteTarget . ', trying copy+delete fallback instead', [
 				'app' => 'core',
 				'last_error' => error_get_last(),
@@ -432,6 +443,9 @@ class Local extends Common {
 			]);
 			return false;
 		}
+
+		// rename() keeps mtime; the copy fallback has to put it back before the source is removed
+		$this->copyMtimes($source, $target);
 
 		if (!$this->unlink($source)) {
 			$logger->error('failed to delete ' . $absoluteSource . ' as part of rename fallback', [
@@ -665,9 +679,40 @@ class Local extends Common {
 			 * @var Local $sourceStorage
 			 */
 			$rootStorage = new Local(['datadir' => '/']);
-			return $rootStorage->copy($sourceStorage->getSourcePath($sourceInternalPath), $this->getSourcePath($targetInternalPath));
+			$sourcePath = $sourceStorage->getSourcePath($sourceInternalPath);
+			$targetPath = $this->getSourcePath($targetInternalPath);
+			$result = $rootStorage->copy($sourcePath, $targetPath);
+			if ($result && $preserveMtime) {
+				$rootStorage->copyMtimes($sourcePath, $targetPath);
+			}
+			return $result;
 		} else {
-			return parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
+			return parent::copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath, $preserveMtime);
+		}
+	}
+
+	/**
+	 * Copy mtimes from $source onto $target, including every nested file and folder.
+	 * Directory mtimes are applied after their children, because creating a child updates the parent.
+	 */
+	private function copyMtimes(string $source, string $target): void {
+		if ($this->is_dir($source)) {
+			$dh = $this->opendir($source);
+			if (is_resource($dh)) {
+				try {
+					while (($file = readdir($dh)) !== false) {
+						if (!Filesystem::isIgnoredDir($file)) {
+							$this->copyMtimes($source . '/' . $file, $target . '/' . $file);
+						}
+					}
+				} finally {
+					closedir($dh);
+				}
+			}
+		}
+		$mtime = $this->filemtime($source);
+		if (is_int($mtime)) {
+			$this->touch($target, $mtime);
 		}
 	}
 
